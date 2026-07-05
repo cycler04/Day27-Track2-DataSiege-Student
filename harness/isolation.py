@@ -35,6 +35,18 @@ CHILD_DRIVER = str(Path(CHILD_ENV_DIR) / "child_driver.py")
 # rejected rather than executed.
 ALLOWED_METHODS = set(COSTS.keys())
 
+# Allowed parameter names per RPC method — rejects unexpected kwargs that could
+# exploit Python internals or pass unintended arguments to the toolkit.
+ALLOWED_ARGS = {
+    "batch_profile": {"batch_id"},
+    "contract_diff": {"contract_id", "checkpoint_batch_id"},
+    "lineage_graph_slice": {"run_id"},
+    "feature_drift": {"feature_view", "ref"},
+    "embedding_drift": {"corpus", "ref"},
+    "spend_so_far": set(),
+    "budget_remaining": set(),
+}
+
 
 class IsolatedRun:
     def __init__(self, defense_path, baseline_path, ground_truth_by_key, budget, timeout_s=30):
@@ -77,9 +89,23 @@ class IsolatedRun:
                     self._send({"type": "tool_result", "id": msg["id"],
                                 "result": {"error": f"'{method_name}' is not a callable tool"}})
                     continue
+                # Validate argument names against the allowlist
+                call_args = msg.get("args", {})
+                allowed = ALLOWED_ARGS.get(method_name, set())
+                unexpected = set(call_args.keys()) - allowed
+                if unexpected:
+                    self._send({"type": "tool_result", "id": msg["id"],
+                                "result": {"error": f"unexpected args: {sorted(unexpected)}"}})
+                    continue
+                # Validate argument values are strings (IDs) — reject non-str to
+                # prevent type-confusion attacks against downstream logic.
+                if any(not isinstance(v, str) for v in call_args.values()):
+                    self._send({"type": "tool_result", "id": msg["id"],
+                                "result": {"error": "all tool arguments must be strings"}})
+                    continue
                 method = getattr(self.toolkit, method_name)
                 try:
-                    result = method(**msg["args"])
+                    result = method(**call_args)
                 except Exception as e:
                     result = {"error": str(e)}
                 self._send({"type": "tool_result", "id": msg["id"], "result": result})
