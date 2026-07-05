@@ -19,7 +19,10 @@ import json
 import os
 import subprocess
 import sys
+import logging
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 from toolkit.metering import ServerToolkit, COSTS
 
@@ -60,7 +63,12 @@ class IsolatedRun:
         if not line:
             stderr = self.proc.stderr.read()
             raise EOFError(f"child process died. stderr:\n{stderr}")
-        return json.loads(line)
+        try:
+            return json.loads(line)
+        except json.JSONDecodeError as e:
+            raise RuntimeError(
+                f"malformed JSON from child process: {e}. Raw line: {line!r}"
+            ) from e
 
     def dispatch(self, event):
         etype = event["type"]
@@ -91,9 +99,11 @@ class IsolatedRun:
     def shutdown(self):
         try:
             self._send({"type": "shutdown"})
-        except Exception:
-            pass
+        except (BrokenPipeError, OSError) as e:
+            log.debug("shutdown send failed (child likely already exited): %s", e)
         try:
             self.proc.wait(timeout=5)
-        except Exception:
+        except subprocess.TimeoutExpired:
+            log.warning("child process did not exit within 5s, killing")
             self.proc.kill()
+            self.proc.wait()

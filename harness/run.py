@@ -39,12 +39,25 @@ def main():
     enc_path = phases_dir / f"{args.phase}_schedule.json.enc"
     if not key_path.exists():
         sys.exit(f"'{args.phase}.key' not released yet — check the phase schedule in README.md.")
-    key = key_path.read_bytes()
-    ciphertext = enc_path.read_bytes()
-    schedule = crypto.decrypt_schedule(ciphertext, key)
+    if not enc_path.exists():
+        sys.exit(f"encrypted schedule '{enc_path}' not found.")
+    try:
+        key = key_path.read_bytes()
+        ciphertext = enc_path.read_bytes()
+    except OSError as e:
+        sys.exit(f"failed to read phase files: {e}")
+    try:
+        schedule = crypto.decrypt_schedule(ciphertext, key)
+    except Exception as e:
+        sys.exit(f"failed to decrypt {args.phase} schedule: {e}")
 
     baseline_path = ROOT / "data" / "baselines.json"
-    baseline = json.loads(baseline_path.read_text())
+    if not baseline_path.exists():
+        sys.exit(f"baseline file '{baseline_path}' not found.")
+    try:
+        baseline = json.loads(baseline_path.read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        sys.exit(f"failed to load baselines: {e}")
 
     events = schedule["events"]
     truths = schedule["ground_truth"]
@@ -81,6 +94,10 @@ def main():
         shutil.move(str(parked_enc), str(enc_path))
         park_dir.rmdir()
 
+    if len(verdicts) != len(labels):
+        print(f"WARNING: verdict count ({len(verdicts)}) != label count ({len(labels)}); "
+              f"scoring will use the first {min(len(verdicts), len(labels))} events.",
+              file=sys.stderr)
     result = scoring.score_run(verdicts, labels, run.toolkit.cost_ledger, BUDGET)
     result["phase"] = args.phase
     result["defense_file"] = str(args.defense)
@@ -109,7 +126,12 @@ def main():
     signature = signing.sign(public_result, key)
     signed = {"result": public_result, "signature": signature}
 
-    Path(args.out).write_text(json.dumps(signed, indent=2))
+    out_path = Path(args.out)
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(json.dumps(signed, indent=2))
+    except OSError as e:
+        sys.exit(f"failed to write output to {args.out}: {e}")
     print(json.dumps(signed, indent=2))
 
 

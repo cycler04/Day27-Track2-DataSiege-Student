@@ -3,6 +3,7 @@ Cost-aware detector for the Data Siege stream.
 Each handler uses exactly one metered toolkit RPC for the corresponding event,
 which keeps spend low while still covering the main fault pillars.
 """
+import sys
 from api import Verdict
 
 
@@ -14,14 +15,22 @@ def register(ctx):
     ctx.on("embedding_batch", check_embedding_batch)
 
 
-def _tool_error(result):
-    return isinstance(result, dict) and "error" in result
+def _tool_error(result, context=""):
+    """Return True and log to stderr when a toolkit call returned an error dict."""
+    if isinstance(result, dict) and "error" in result:
+        print(f"[defense] tool error{' in ' + context if context else ''}: {result['error']}",
+              file=sys.stderr)
+        return True
+    return False
 
 
 def check_data_batch(payload, ctx):
-    profile = ctx.tools.batch_profile(payload["batch_id"])
-    if _tool_error(profile):
-        return Verdict(alert=False, pillar="checks", reason="tool_error")
+    batch_id = payload.get("batch_id")
+    if batch_id is None:
+        return Verdict(alert=True, pillar="checks", reason="missing_batch_id")
+    profile = ctx.tools.batch_profile(batch_id)
+    if _tool_error(profile, context="batch_profile"):
+        return Verdict(alert=True, pillar="checks", reason="tool_error")
 
     b = ctx.baseline
     issues = []
@@ -39,9 +48,13 @@ def check_data_batch(payload, ctx):
 
 
 def check_contract_checkpoint(payload, ctx):
-    diff = ctx.tools.contract_diff(payload["contract_id"], payload["checkpoint_batch_id"])
-    if _tool_error(diff):
-        return Verdict(alert=False, pillar="contracts", reason="tool_error")
+    contract_id = payload.get("contract_id")
+    checkpoint_batch_id = payload.get("checkpoint_batch_id")
+    if contract_id is None or checkpoint_batch_id is None:
+        return Verdict(alert=True, pillar="contracts", reason="missing_ids")
+    diff = ctx.tools.contract_diff(contract_id, checkpoint_batch_id)
+    if _tool_error(diff, context="contract_diff"):
+        return Verdict(alert=True, pillar="contracts", reason="tool_error")
 
     b = ctx.baseline
     issues = []
@@ -54,9 +67,12 @@ def check_contract_checkpoint(payload, ctx):
 
 
 def check_lineage_run(payload, ctx):
-    graph = ctx.tools.lineage_graph_slice(payload["run_id"])
-    if _tool_error(graph):
-        return Verdict(alert=False, pillar="lineage", reason="tool_error")
+    run_id = payload.get("run_id")
+    if run_id is None:
+        return Verdict(alert=True, pillar="lineage", reason="missing_run_id")
+    graph = ctx.tools.lineage_graph_slice(run_id)
+    if _tool_error(graph, context="lineage_graph_slice"):
+        return Verdict(alert=True, pillar="lineage", reason="tool_error")
 
     b = ctx.baseline
     issues = []
@@ -83,9 +99,13 @@ def check_lineage_run(payload, ctx):
 
 
 def check_feature_materialization(payload, ctx):
-    drift = ctx.tools.feature_drift(payload["feature_view"], payload["batch_id"])
-    if _tool_error(drift):
-        return Verdict(alert=False, pillar="ai_infra", reason="tool_error")
+    feature_view = payload.get("feature_view")
+    batch_id = payload.get("batch_id")
+    if feature_view is None or batch_id is None:
+        return Verdict(alert=True, pillar="ai_infra", reason="missing_feature_ids")
+    drift = ctx.tools.feature_drift(feature_view, batch_id)
+    if _tool_error(drift, context="feature_drift"):
+        return Verdict(alert=True, pillar="ai_infra", reason="tool_error")
 
     b = ctx.baseline
     mean_shift = drift.get("mean_shift_sigma", 0.0)
@@ -94,9 +114,13 @@ def check_feature_materialization(payload, ctx):
 
 
 def check_embedding_batch(payload, ctx):
-    drift = ctx.tools.embedding_drift(payload["corpus"], payload["chunk_batch_id"])
-    if _tool_error(drift):
-        return Verdict(alert=False, pillar="ai_infra", reason="tool_error")
+    corpus = payload.get("corpus")
+    chunk_batch_id = payload.get("chunk_batch_id")
+    if corpus is None or chunk_batch_id is None:
+        return Verdict(alert=True, pillar="ai_infra", reason="missing_embedding_ids")
+    drift = ctx.tools.embedding_drift(corpus, chunk_batch_id)
+    if _tool_error(drift, context="embedding_drift"):
+        return Verdict(alert=True, pillar="ai_infra", reason="tool_error")
 
     b = ctx.baseline
     centroid_shift = drift.get("centroid_shift", 0.0)

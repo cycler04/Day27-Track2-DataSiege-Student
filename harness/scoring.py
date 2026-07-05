@@ -5,6 +5,10 @@ for this validation round, which targets FIXES A-D specifically)."""
 
 
 def score_run(verdicts, labels, cost_ledger, budget):
+    if len(verdicts) != len(labels):
+        raise ValueError(
+            f"verdicts ({len(verdicts)}) and labels ({len(labels)}) length mismatch"
+        )
     tp = fp = tn = fn = 0
     per_pillar = {}
     for v, label in zip(verdicts, labels):

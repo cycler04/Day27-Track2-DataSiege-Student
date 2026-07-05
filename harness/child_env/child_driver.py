@@ -94,6 +94,8 @@ def _recv():
 
 def load_defense(path):
     spec = importlib.util.spec_from_file_location("student_defense", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"could not create module spec for {path!r}")
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
@@ -102,28 +104,51 @@ def load_defense(path):
 def main():
     defense_path = sys.argv[1]
     baseline_path = sys.argv[2]
-    baseline = json.loads(Path(baseline_path).read_text())
+
+    try:
+        baseline = json.loads(Path(baseline_path).read_text())
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"[child_driver] failed to load baseline {baseline_path}: {e}", file=sys.stderr)
+        sys.exit(1)
 
     tools = ToolkitProxy(_send, _recv)
     ctx = SiegeContext(tools, baseline)
 
     _lock_down_pre()
-    mod = load_defense(defense_path)
+    try:
+        mod = load_defense(defense_path)
+    except Exception as e:
+        print(f"[child_driver] failed to load defense module {defense_path}: {e}", file=sys.stderr)
+        sys.exit(1)
     _lock_down_post()
-    mod.register(ctx)
+
+    try:
+        mod.register(ctx)
+    except Exception as e:
+        print(f"[child_driver] register(ctx) raised: {e}", file=sys.stderr)
+        sys.exit(1)
 
     while True:
-        msg = _recv()
+        try:
+            msg = _recv()
+        except (EOFError, json.JSONDecodeError) as e:
+            print(f"[child_driver] recv failed: {e}", file=sys.stderr)
+            break
         if msg["type"] == "shutdown":
             break
         if msg["type"] == "event":
             try:
                 verdict = ctx.dispatch(msg["event"])
                 if not isinstance(verdict, Verdict):
+                    print(f"[child_driver] handler returned {type(verdict).__name__} "
+                          f"instead of Verdict, defaulting to alert=False", file=sys.stderr)
                     verdict = Verdict(alert=False, reason="handler returned non-Verdict")
             except Exception as e:
+                print(f"[child_driver] handler error: {e}", file=sys.stderr)
                 verdict = Verdict(alert=False, reason=f"handler error: {e}")
             _send({"type": "verdict", "verdict": asdict(verdict)})
+        else:
+            print(f"[child_driver] unexpected message type: {msg.get('type')}", file=sys.stderr)
 
 
 if __name__ == "__main__":

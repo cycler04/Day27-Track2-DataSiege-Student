@@ -28,7 +28,10 @@ class ToolkitProxy:
         cid = self._next_id
         self._send({"type": "tool_call", "id": cid, "method": method, "args": args})
         resp = self._recv()
-        assert resp["type"] == "tool_result" and resp["id"] == cid, f"protocol desync: {resp}"
+        if resp.get("type") != "tool_result" or resp.get("id") != cid:
+            raise RuntimeError(
+                f"RPC protocol desync: expected tool_result with id={cid}, got {resp!r}"
+            )
         return resp["result"]
 
     def batch_profile(self, batch_id):
