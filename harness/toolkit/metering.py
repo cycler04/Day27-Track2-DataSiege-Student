@@ -42,19 +42,29 @@ class ServerToolkit:
         self.cost_ledger += COSTS[method]
         self.call_log.append(method)
 
-    def batch_profile(self, batch_id):
-        self._charge("batch_profile")
-        gt = self._gt.get(("data_batch", batch_id))
+    def _fetch_gt(self, method, etype, ref, missing_msg):
+        """Charge for the metered call, then return this event's ground truth.
+        Returns (gt, None) when visible, or (None, {"error": ...}) when the
+        event hasn't been revealed yet — so callers fail closed uniformly."""
+        self._charge(method)
+        gt = self._gt.get((etype, ref))
         if gt is None:
-            return {"error": "unknown or not-yet-visible batch_id"}
+            return None, {"error": missing_msg}
+        return gt, None
+
+    def batch_profile(self, batch_id):
+        gt, err = self._fetch_gt("batch_profile", "data_batch", batch_id,
+                                 "unknown or not-yet-visible batch_id")
+        if err:
+            return err
         return {"row_count": gt["row_count"], "null_rate": {"customer_id": gt["null_rate_customer_id"]},
                 "mean_amount": gt["mean_amount"], "std_amount": gt["std_amount"], "staleness_min": gt["staleness_min"]}
 
     def contract_diff(self, contract_id, checkpoint_batch_id):
-        self._charge("contract_diff")
-        gt = self._gt.get(("contract_checkpoint", checkpoint_batch_id))
-        if gt is None:
-            return {"error": "unknown or not-yet-visible checkpoint"}
+        gt, err = self._fetch_gt("contract_diff", "contract_checkpoint", checkpoint_batch_id,
+                                 "unknown or not-yet-visible checkpoint")
+        if err:
+            return err
         violations = []
         if gt["actual_schema_hash"] != "sha256:5f2a":
             violations.append("schema_hash_mismatch")
@@ -63,27 +73,27 @@ class ServerToolkit:
         return {"freshness_delay_min": gt["freshness_delay_min"], "violations": violations}
 
     def lineage_graph_slice(self, run_id):
-        self._charge("lineage_graph_slice")
-        gt = self._gt.get(("lineage_run", run_id))
-        if gt is None:
-            return {"error": "unknown or not-yet-visible run_id"}
+        gt, err = self._fetch_gt("lineage_graph_slice", "lineage_run", run_id,
+                                 "unknown or not-yet-visible run_id")
+        if err:
+            return err
         return {"duration_ms": gt["lineage_duration_ms"], "actual_upstream": gt["actual_upstream"],
                 "actual_downstream_count": gt["actual_downstream_count"]}
 
     def feature_drift(self, feature_view, ref):
-        self._charge("feature_drift")
-        gt = self._gt.get(("feature_materialization", ref))
-        if gt is None:
-            return {"error": "unknown or not-yet-visible feature batch"}
+        gt, err = self._fetch_gt("feature_drift", "feature_materialization", ref,
+                                 "unknown or not-yet-visible feature batch")
+        if err:
+            return err
         mean_shift_sigma = abs(gt["feature_serve_mean"] - gt["train_mean"]) / gt["train_std"]
         return {"serve_mean": gt["feature_serve_mean"], "train_mean": gt["train_mean"],
                 "train_std": gt["train_std"], "mean_shift_sigma": round(mean_shift_sigma, 3)}
 
     def embedding_drift(self, corpus, ref):
-        self._charge("embedding_drift")
-        gt = self._gt.get(("embedding_batch", ref))
-        if gt is None:
-            return {"error": "unknown or not-yet-visible embedding batch"}
+        gt, err = self._fetch_gt("embedding_drift", "embedding_batch", ref,
+                                 "unknown or not-yet-visible embedding batch")
+        if err:
+            return err
         return {"centroid_shift": gt["embedding_centroid_shift"], "avg_doc_age_days": gt["corpus_avg_doc_age_days"]}
 
     def spend_so_far(self):

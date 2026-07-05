@@ -18,10 +18,18 @@ def _tool_error(result):
     return isinstance(result, dict) and "error" in result
 
 
+def _tool_error_verdict(pillar):
+    return Verdict(alert=False, pillar=pillar, reason="tool_error")
+
+
+def _issues_verdict(issues, pillar):
+    return Verdict(alert=bool(issues), pillar=pillar, reason=",".join(issues))
+
+
 def check_data_batch(payload, ctx):
     profile = ctx.tools.batch_profile(payload["batch_id"])
     if _tool_error(profile):
-        return Verdict(alert=False, pillar="checks", reason="tool_error")
+        return _tool_error_verdict("checks")
 
     b = ctx.baseline
     issues = []
@@ -35,13 +43,13 @@ def check_data_batch(payload, ctx):
     if profile["staleness_min"] > b["staleness_min_max"]:
         issues.append("staleness")
 
-    return Verdict(alert=bool(issues), pillar="checks", reason=",".join(issues))
+    return _issues_verdict(issues, "checks")
 
 
 def check_contract_checkpoint(payload, ctx):
     diff = ctx.tools.contract_diff(payload["contract_id"], payload["checkpoint_batch_id"])
     if _tool_error(diff):
-        return Verdict(alert=False, pillar="contracts", reason="tool_error")
+        return _tool_error_verdict("contracts")
 
     b = ctx.baseline
     issues = []
@@ -50,13 +58,13 @@ def check_contract_checkpoint(payload, ctx):
     if diff.get("freshness_delay_min", 0.0) > b["freshness_delay_max_min"]:
         issues.append("freshness")
 
-    return Verdict(alert=bool(issues), pillar="contracts", reason=",".join(issues))
+    return _issues_verdict(issues, "contracts")
 
 
 def check_lineage_run(payload, ctx):
     graph = ctx.tools.lineage_graph_slice(payload["run_id"])
     if _tool_error(graph):
-        return Verdict(alert=False, pillar="lineage", reason="tool_error")
+        return _tool_error_verdict("lineage")
 
     b = ctx.baseline
     issues = []
@@ -79,13 +87,13 @@ def check_lineage_run(payload, ctx):
     if graph.get("actual_downstream_count", 1) != 1:
         issues.append("downstream")
 
-    return Verdict(alert=bool(issues), pillar="lineage", reason=",".join(issues))
+    return _issues_verdict(issues, "lineage")
 
 
 def check_feature_materialization(payload, ctx):
     drift = ctx.tools.feature_drift(payload["feature_view"], payload["batch_id"])
     if _tool_error(drift):
-        return Verdict(alert=False, pillar="ai_infra", reason="tool_error")
+        return _tool_error_verdict("ai_infra")
 
     b = ctx.baseline
     mean_shift = drift.get("mean_shift_sigma", 0.0)
@@ -96,7 +104,7 @@ def check_feature_materialization(payload, ctx):
 def check_embedding_batch(payload, ctx):
     drift = ctx.tools.embedding_drift(payload["corpus"], payload["chunk_batch_id"])
     if _tool_error(drift):
-        return Verdict(alert=False, pillar="ai_infra", reason="tool_error")
+        return _tool_error_verdict("ai_infra")
 
     b = ctx.baseline
     centroid_shift = drift.get("centroid_shift", 0.0)
