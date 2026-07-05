@@ -4,6 +4,7 @@
 Decrypts the named phase's schedule in-memory, spawns your defense.py in an
 isolated subprocess, streams events through it, scores, and writes a signed
 result. See ../README.md and ../RULES.md before you start."""
+import os
 import sys
 import json
 import shutil
@@ -62,10 +63,13 @@ def main():
     # sophisticated — has anything to open. Move them to a randomized temp
     # dir named only in this process's memory, restore afterward either way.
     park_dir = Path(tempfile.mkdtemp(prefix="datasiege-parked-"))
+    os.chmod(str(park_dir), 0o700)  # restrict to owner-only access
     parked_key = park_dir / key_path.name
     parked_enc = park_dir / enc_path.name
     shutil.move(str(key_path), str(parked_key))
     shutil.move(str(enc_path), str(parked_enc))
+    os.chmod(str(parked_key), 0o600)
+    os.chmod(str(parked_enc), 0o600)
 
     try:
         BUDGET = BUDGET_BY_PHASE[args.phase]

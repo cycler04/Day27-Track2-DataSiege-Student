@@ -1,3 +1,6 @@
 .venv/
 __pycache__/
 *.pyc
+
+# Cryptographic key files — should be distributed out-of-band, not in VCS
+phases/*.key
